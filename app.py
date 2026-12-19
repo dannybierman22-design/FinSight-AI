@@ -2,6 +2,8 @@ import streamlit as st
 import pandas as pd
 import plotly.express as px
 from pathlib import Path
+import os
+from database import load_transactions
 
 st.set_page_config(
     page_title="FinSight AI",
@@ -10,9 +12,19 @@ st.set_page_config(
 )
 
 # Load transaction data
-data_path = Path(__file__).parent / "data" / "transactions.csv"
+if os.environ.get("FINSIGHT_DB_PASSWORD"):
+    try:
+        df = load_transactions()
+        source = "PostgreSQL"
+    except Exception:
+        st.error("Unable to connect to PostgreSQL.")
+        st.stop()
+else:
+    data_path = Path(__file__).parent / "data" / "transactions.csv"
+    df = pd.read_csv(data_path)
+    source = "Demo CSV"
 
-df = pd.read_csv(data_path)
+st.sidebar.caption(f"Data source: {source}")
 df["Date"] = pd.to_datetime(df["Date"])
 df["Month"] = df["Date"].dt.strftime("%Y-%m")
 
