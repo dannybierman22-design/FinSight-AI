@@ -4,6 +4,11 @@ import plotly.express as px
 from pathlib import Path
 import os
 from database import load_transactions
+from categorization import train_model, predict_category
+from anomaly_detection import detect_anomalies
+from forecasting import forecast_spending
+from insights import generate_insights
+
 
 st.set_page_config(
     page_title="FinSight AI",
@@ -52,7 +57,8 @@ st.caption("Personal Finance & Spending Intelligence")
 
 st.subheader("Financial Overview")
 
-col1, col2, col3, col4 = st.columns(4)
+col1, col2 = st.columns(2)
+col3, col4 = st.columns(2)
 
 col1.metric("Total Income", f"${income:,.2f}", border=True)
 col2.metric("Total Expenses", f"${expenses:,.2f}", border=True)
@@ -92,7 +98,7 @@ with left:
         plot_bgcolor="rgba(0,0,0,0)"
     )
 
-    st.plotly_chart(donut, use_container_width=True)
+st.plotly_chart(donut, width="stretch")
 
 with right:
     st.subheader("Spending by Category")
@@ -112,7 +118,7 @@ with right:
         plot_bgcolor="rgba(0,0,0,0)"
     )
 
-    st.plotly_chart(bar, use_container_width=True)
+st.plotly_chart(bar, width="stretch")
 
 # Monthly cash flow
 st.subheader("Monthly Cash Flow")
@@ -143,8 +149,7 @@ cashflow.update_layout(
     legend_title=""
 )
 
-st.plotly_chart(cashflow, use_container_width=True)
-
+st.plotly_chart(cashflow, width="stretch")
 # Transaction history
 st.subheader("Transaction History")
 st.caption(f"{len(df)} transactions")
@@ -154,6 +159,213 @@ st.dataframe(
     hide_index=True
 )
 
+st.download_button(
+    label="Download Transactions (CSV)",
+    data=df.drop(
+        columns=["Month"], errors="ignore"
+    ).to_csv(index=False).encode("utf-8"),
+    file_name="finsight_transactions.csv",
+    mime="text/csv"
+)
 st.sidebar.caption("Synthetic financial data | Demo")
 
+st.divider()
+
+st.subheader("AI Transaction Classification")
+
+st.caption(
+    "Automatically predict transaction categories "
+    "using machine learning."
+)
+
+description = st.text_input(
+    "Transaction Description",
+    placeholder="Example: Chipotle restaurant"
+)
+
+if st.button("Predict Category"):
+    if description.strip():
+        model = train_model()
+
+        category, score = predict_category(
+            model, description
+        )
+
+        col1, col2 = st.columns(2)
+
+        col1.metric("Predicted Category", category)
+        col2.metric("Model Score", f"{score:.1%}")
+
+        if score < 0.50:
+            st.warning(
+                "Low model confidence. Verify the category."
+            )
+    else:
+        st.warning("Please enter a transaction description.")
+
+st.caption(
+    "Experimental model trained on synthetic examples."
+)
+
+
+st.divider()
+
+st.subheader("Unusual Spending Detection")
+
+st.caption(
+    "Identify unusually large expenses using "
+    "category-based statistical analysis."
+)
+
+anomaly_data = all_transactions.copy()
+
+if st.checkbox("Include simulated $500 unusual expense"):
+    demo_month = (
+        selected_month
+        if selected_month != "All Months"
+        else all_transactions["Month"].max()
+    )
+
+    simulated = pd.DataFrame([{
+        "Transaction_ID": 9999,
+        "Date": pd.Timestamp(f"{demo_month}-20"),
+        "Month": demo_month,
+        "Merchant": "Simulated Restaurant",
+        "Category": "Dining",
+        "Amount": -500.00
+    }])
+
+    anomaly_data = pd.concat(
+        [anomaly_data, simulated],
+        ignore_index=True
+    )
+
+anomalies = detect_anomalies(anomaly_data)
+
+if selected_month != "All Months":
+    anomalies = anomalies[
+        anomalies["Month"] == selected_month
+    ]
+
+st.metric("Unusual Transactions", len(anomalies))
+
+if anomalies.empty:
+    st.success("No unusual spending detected.")
+else:
+    st.warning("Unusual transactions found for review.")
+
+    st.dataframe(
+        anomalies[[
+            "Date", "Merchant", "Category",
+            "Expense", "Upper_Limit"
+        ]].round(2),
+        hide_index=True
+    )
+
+st.caption(
+    "Statistical outliers are not necessarily fraud. "
+    "Simulated transactions are never saved."
+)
+
+st.divider()
+
+st.subheader("Predictive Spending Forecast")
+
+st.caption(
+    "Forecast future monthly expenses using "
+    "historical transaction data."
+)
+
+forecast_history, forecast_results, model_mae, baseline_mae = (
+    forecast_spending(all_transactions)
+)
+
+col1, col2, col3 = st.columns(3)
+
+col1.metric(
+    "Next Month Forecast",
+    f"${forecast_results['Spending'].iloc[0]:,.2f}"
+)
+
+col2.metric(
+    "Model MAE",
+    f"${model_mae:,.2f}"
+)
+
+col3.metric(
+    "Baseline MAE",
+    f"${baseline_mae:,.2f}"
+)
+
+forecast_chart_data = pd.concat([
+    forecast_history.assign(Series="Historical"),
+    forecast_results.assign(Series="Forecast")
+], ignore_index=True)
+
+forecast_chart = px.line(
+    forecast_chart_data,
+    x="Month",
+    y="Spending",
+    color="Series",
+    line_dash="Series",
+    markers=True,
+    template="plotly_dark",
+    color_discrete_map={
+        "Historical": "#10B981",
+        "Forecast": "#3B82F6"
+    },
+    line_dash_map={
+        "Historical": "solid",
+        "Forecast": "dash"
+    }
+)
+
+forecast_chart.update_layout(
+    paper_bgcolor="rgba(0,0,0,0)",
+    plot_bgcolor="rgba(0,0,0,0)",
+    yaxis_title="Monthly Spending ($)",
+    xaxis_title="Month",
+    legend_title=""
+)
+
+st.plotly_chart(forecast_chart, width="stretch")
+
+forecast_table = forecast_results.copy()
+
+forecast_table["Month"] = (
+    forecast_table["Month"].dt.strftime("%B %Y")
+)
+
+st.dataframe(
+    forecast_table,
+    hide_index=True
+)
+
+st.caption(
+    "Experimental linear regression forecast using "
+    "the full synthetic dataset. MAE is evaluated "
+    "on three historical test months."
+)
+
+st.divider()
+
+st.subheader("Automated Financial Insights")
+
+st.caption(
+    "Automatically generated observations "
+    "based on the selected financial data."
+)
+
+financial_insights = generate_insights(df)
+
+if financial_insights:
+    for insight in financial_insights:
+        st.info(insight)
+else:
+    st.info("No financial insights available.")
+
+st.caption(
+    "Insights are generated through rule-based "
+    "data analysis using synthetic financial data."
+)
 st.caption("FinSight AI | Developed by Daniel Bierman")
